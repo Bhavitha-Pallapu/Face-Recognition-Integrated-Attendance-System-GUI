@@ -1,8 +1,6 @@
-tk
-python-decouple>=3.9
-gunicorn>=20.1.0
-opencv-python
-opencv-contrib-python
-numpy
-pillow
-pandas
+# Face Recognition Attendance System runtime dependencies
+
+# Core imaging and numerical libraries
+numpy>=1.24,<3
+opencv-contrib-python>=4.8,<5
+Pillow>=10,<12
