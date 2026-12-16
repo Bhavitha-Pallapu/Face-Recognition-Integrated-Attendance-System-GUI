@@ -1,0 +1,12 @@
+# Python runtime and local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Application-generated credentials, models, records, and captured biometrics
+/TrainingImage/*.jpg
+/TrainingImageLabel/password.json
+/TrainingImageLabel/trainer.yml
+/StudentDetails/students.csv
+/Attendance/Attendance_*.csv

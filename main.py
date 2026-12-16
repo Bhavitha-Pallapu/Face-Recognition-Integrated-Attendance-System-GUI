@@ -1,126 +1,19 @@
-"""Face Recognition Attendance System.
-
-Requires: pip install opencv-contrib-python numpy pillow
-"""
-import csv
-import hashlib
-import hmac
-import json
-import os
+"""Launch the Face Recognition Attendance System."""
 import time
 import tkinter as tk
 import tkinter.simpledialog as sd
-from datetime import datetime
-from pathlib import Path
 from tkinter import messagebox, ttk
 
 import cv2
-import numpy as np
-from PIL import Image
 
-# ----------------------------------------------------------------- config
-BASE = Path(__file__).resolve().parent
-TRAIN_DIR = BASE / "TrainingImage"
-MODEL_DIR = BASE / "TrainingImageLabel"
-ATTEND_DIR = BASE / "Attendance"
-STUDENTS_CSV = BASE / "StudentDetails" / "students.csv"
-MODEL_FILE = MODEL_DIR / "trainer.yml"
-PASSWORD_FILE = MODEL_DIR / "password.json"
-CASCADE = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"  # ships with OpenCV
-
-SAMPLES_PER_PERSON = 50
-CONFIDENCE_THRESHOLD = 50  # LBPH: lower = better match
-
-try:
-    for d in (TRAIN_DIR, MODEL_DIR, ATTEND_DIR, STUDENTS_CSV.parent):
-        d.mkdir(parents=True, exist_ok=True)
-except OSError as exc:
-    raise RuntimeError(f"Could not create application data directories: {exc}") from exc
-
-
-# ----------------------------------------------------------------- password (hashed, not plaintext)
-def _hash(password: str, salt: bytes) -> str:
-    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 200_000).hex()
-
-
-def set_password(password: str) -> None:
-    salt = os.urandom(16)
-    PASSWORD_FILE.write_text(json.dumps({"salt": salt.hex(), "hash": _hash(password, salt)}))
-
-
-def check_password(password: str) -> bool:
-    """Return False for invalid or unreadable password data instead of crashing the UI."""
-    try:
-        data = json.loads(PASSWORD_FILE.read_text())
-        salt = bytes.fromhex(data["salt"])
-        stored_hash = data["hash"]
-        if not isinstance(stored_hash, str):
-            return False
-        expected = _hash(password, salt)
-        return hmac.compare_digest(expected, stored_hash)
-    except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
-        return False
-
-
-# ----------------------------------------------------------------- student storage
-def load_students() -> dict[int, str]:
-    if not STUDENTS_CSV.exists():
-        return {}
-    try:
-        with open(STUDENTS_CSV, newline="", encoding="utf-8") as f:
-            students = {}
-            for row in csv.DictReader(f):
-                sid = int(row["id"])
-                name = row["name"].strip()
-                if not name:
-                    raise ValueError(f"Student {sid} has an empty name.")
-                students[sid] = name
-            return students
-    except (OSError, csv.Error, KeyError, TypeError, ValueError) as exc:
-        raise ValueError(f"Could not read student records in {STUDENTS_CSV.name}: {exc}") from exc
-
-
-def add_student(sid: int, name: str) -> None:
-    new_file = not STUDENTS_CSV.exists()
-    with open(STUDENTS_CSV, "a", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        if new_file:
-            w.writerow(["id", "name"])
-        w.writerow([sid, name])
-
-
-# ----------------------------------------------------------------- attendance storage
-def today_file() -> Path:
-    return ATTEND_DIR / f"Attendance_{datetime.now():%d-%m-%Y}.csv"
-
-
-def read_attendance() -> list[list[str]]:
-    f = today_file()
-    if not f.exists():
-        return []
-    try:
-        with open(f, newline="", encoding="utf-8") as fh:
-            rows = list(csv.reader(fh))
-        if rows and rows[0][:4] != ["Id", "Name", "Date", "Time"]:
-            raise ValueError("unexpected attendance CSV header")
-        return [row for row in rows[1:] if len(row) >= 4]
-    except (OSError, csv.Error, UnicodeError, ValueError) as exc:
-        raise ValueError(f"Could not read today's attendance file: {exc}") from exc
-
-
-def mark_attendance(sid: int, name: str) -> bool:
-    """Write a row once per person per day. Returns True if newly marked."""
-    if any(r[0] == str(sid) for r in read_attendance()):
-        return False
-    f = today_file()
-    new_file = not f.exists()
-    now = datetime.now()
-    with open(f, "a", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        if new_file:
-            w.writerow(["Id", "Name", "Date", "Time"])
-        w.writerow([sid, name, now.strftime("%d-%m-%Y"), now.strftime("%H:%M:%S")])
-    return True
+from attendance_system.config import (
+    CONFIDENCE_THRESHOLD,
+    SAMPLES_PER_PERSON,
+    AppPaths,
+)
+from attendance_system.recognition import FaceRecognitionService
+from attendance_system.repositories import AttendanceRepository, StudentRepository
+from attendance_system.security import PasswordStore
 
 
 # ----------------------------------------------------------------- app
@@ -132,10 +25,16 @@ class App:
         root.configure(bg="#2d420a")
 
         try:
-            self.detector = cv2.CascadeClassifier(CASCADE)
-            if self.detector.empty():
-                raise cv2.error("Could not load the face detector cascade.")
-        except cv2.error as exc:
+            self.paths = AppPaths.from_project_root()
+            self.paths.ensure_directories()
+            self.students = StudentRepository(
+                self.paths.student_file, self.paths.legacy_student_file
+            )
+            self.attendance = AttendanceRepository(self.paths.attendance_directory)
+            self.passwords = PasswordStore(self.paths.password_file)
+            self.recognition = FaceRecognitionService(self.paths)
+            self.detector = self.recognition.load_detector()
+        except (OSError, RuntimeError, cv2.error) as exc:
             messagebox.showerror("Face detector error", f"Could not load face detector: {exc}")
             root.destroy()
             return
@@ -201,7 +100,7 @@ class App:
 
     def update_status(self, text: str | None = None):
         try:
-            total = len(load_students())
+            total = len(self.students.load())
         except ValueError as exc:
             self.status.config(text="Student records could not be loaded.")
             messagebox.showerror("Student data error", str(exc))
@@ -215,7 +114,7 @@ class App:
 
     def refresh_table(self):
         try:
-            rows = read_attendance()
+            rows = self.attendance.read()
         except ValueError as exc:
             messagebox.showerror("Attendance data error", str(exc))
             return
@@ -225,23 +124,23 @@ class App:
 
     # ---------- password
     def _ensure_password(self):
-        if PASSWORD_FILE.exists():
+        if self.paths.password_file.exists():
             return
         pw = sd.askstring("Set password", "No password found. Create one:", show="*", parent=self.root)
         if pw:
             try:
-                set_password(pw)
+                self.passwords.set(pw)
             except OSError as exc:
                 return messagebox.showerror("Password error", f"Could not save password: {exc}")
             messagebox.showinfo("Password", "Password saved.")
 
     def change_password(self):
-        if not PASSWORD_FILE.exists():
+        if not self.paths.password_file.exists():
             return self._ensure_password()
         old = sd.askstring("Change password", "Old password:", show="*", parent=self.root)
         if old is None:
             return
-        if not check_password(old):
+        if not self.passwords.check(old):
             return messagebox.showerror("Wrong password", "Old password is incorrect or password data is unreadable.")
         new = sd.askstring("Change password", "New password:", show="*", parent=self.root)
         if not new:
@@ -249,7 +148,7 @@ class App:
         if sd.askstring("Change password", "Confirm new password:", show="*", parent=self.root) != new:
             return messagebox.showerror("Error", "Passwords do not match.")
         try:
-            set_password(new)
+            self.passwords.set(new)
         except OSError as exc:
             return messagebox.showerror("Password error", f"Could not save password: {exc}")
         messagebox.showinfo("Done", "Password changed.")
@@ -263,7 +162,7 @@ class App:
             return messagebox.showerror("Invalid name", "Name may contain only letters and spaces.")
         sid = int(sid_text)
         try:
-            if sid in load_students():
+            if sid in self.students.load():
                 return messagebox.showerror("Duplicate", f"ID {sid} is already registered.")
         except ValueError as exc:
             return messagebox.showerror("Student data error", str(exc))
@@ -288,7 +187,7 @@ class App:
                 faces = self.detector.detectMultiScale(gray, 1.3, 5)
                 if len(faces):
                     x, y, w, h = max(faces, key=lambda f: f[2] * f[3])  # largest face only
-                    image_path = TRAIN_DIR / f"{sid}_{count + 1}.jpg"
+                    image_path = self.paths.training_images / f"{sid}_{count + 1}.jpg"
                     if not cv2.imwrite(str(image_path), gray[y:y + h, x:x + w]):
                         capture_error = f"Could not save captured image: {image_path.name}"
                         break
@@ -312,7 +211,7 @@ class App:
         if count == 0:
             return messagebox.showwarning("No face", "No face was captured. Please try again.")
         try:
-            add_student(sid, name)
+            self.students.add(sid, name)
         except OSError as exc:
             return messagebox.showerror("Student data error", f"Images were captured, but the student record could not be saved: {exc}")
         self.update_status(f"Captured {count} images for ID {sid}. Now click 'Save Profile'.")
@@ -322,52 +221,37 @@ class App:
         pw = sd.askstring("Password", "Enter password:", show="*", parent=self.root)
         if pw is None:
             return
-        if not PASSWORD_FILE.exists() or not check_password(pw):
+        if not self.paths.password_file.exists() or not self.passwords.check(pw):
             return messagebox.showerror("Wrong password", "Incorrect password or password data is unreadable.")
         self.train()
 
     def train(self):
-        faces, ids = [], []
         try:
-            for p in TRAIN_DIR.glob("*.jpg"):
-                try:
-                    sid = int(p.stem.split("_")[0])
-                    with Image.open(p) as image:
-                        face = np.array(image.convert("L"), "uint8")
-                    if face.size == 0:
-                        continue
-                    ids.append(sid)
-                    faces.append(face)
-                except (ValueError, OSError):
-                    continue
-            if not faces:
-                return messagebox.showwarning("No data", "No valid training images found. Please register someone first.")
-            recognizer = cv2.face.LBPHFaceRecognizer_create()
-            recognizer.train(faces, np.array(ids))
-            recognizer.write(str(MODEL_FILE))
-        except (AttributeError, cv2.error, OSError, RuntimeError) as exc:
+            people_trained = self.recognition.train()
+        except ValueError:
+            return messagebox.showwarning("No data", "No valid training images found. Please register someone first.")
+        except (cv2.error, OSError, RuntimeError) as exc:
             return messagebox.showerror("Training error", f"Could not train or save the face model: {exc}")
-        self.update_status(f"Profile saved. {len(set(ids))} people trained.")
+        self.update_status(f"Profile saved. {people_trained} people trained.")
 
     # ---------- attendance
     def take_attendance(self):
-        if not MODEL_FILE.exists():
+        if not self.paths.model_file.exists():
             return messagebox.showwarning("No model", "Please click 'Save Profile' first.")
         try:
-            students = load_students()
+            students = self.students.load()
         except ValueError as exc:
             return messagebox.showerror("Student data error", str(exc))
         if not students:
             return messagebox.showwarning("No students", "No registered students found.")
 
         try:
-            recognizer = cv2.face.LBPHFaceRecognizer_create()
-            recognizer.read(str(MODEL_FILE))
+            recognizer = self.recognition.load_model()
             cam = cv2.VideoCapture(0)
             if not cam.isOpened():
                 cam.release()
                 return messagebox.showerror("Camera", "Could not open the camera.")
-        except (AttributeError, cv2.error, OSError, RuntimeError) as exc:
+        except (cv2.error, OSError, RuntimeError) as exc:
             return messagebox.showerror("Attendance setup error", f"Could not load the model or camera: {exc}")
 
         attendance_error = None
@@ -382,7 +266,7 @@ class App:
                     sid, conf = recognizer.predict(gray[y:y + h, x:x + w])
                     if conf < CONFIDENCE_THRESHOLD and sid in students:
                         label = students[sid]
-                        if mark_attendance(sid, label):
+                        if self.attendance.mark(sid, label):
                             self.refresh_table()
                         color = (0, 255, 0)
                     else:
