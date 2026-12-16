@@ -1,17 +1,55 @@
  # Face Recognition Integrated Attendance System 
   
-My project addresses a challenge faced by college faculty: frequently taking attendance every hour to maintain
-security protocols, which can be stressful.
+This desktop application provides a face-recognition workflow for recording classroom attendance.
 
-● The system is trained once during student registration and uses Python's Tkinter for the interface, with NumPy
-and Pandas for attendance data manipulation.
+● It uses Python's Tkinter for the interface, OpenCV for face detection and recognition, and CSV files for local
+student and attendance records.
 
-● In the first class of the morning, it records attendance for all students present in the classroom by capturing
-images from CCTV and marks it in the database.An hour later, it captures student faces again to identify any
-mismatches and notifies the class teacher of these students along with their roll numbers via email.
+● Faculty can register students by capturing face samples, train the local recognition model, and start an
+attendance session with a webcam.
  
-● Provided real-time updates with attendance logs on the main screen, enhancing monitoring efficiency, and
-automated the process of sending daily attendance data via email to the respective faculty.
+● Provides real-time attendance logs on the main screen for easier monitoring.
+
+## Project structure
+
+The Tkinter interface lives in `main.py`. Reusable application components are organized under
+`attendance_system/`: filesystem configuration, CSV repositories, password storage, and face-recognition
+operations are separated so they can be maintained and tested independently.
+
+## Run locally
+
+Use Python 3.11 or 3.12. Install the runtime dependencies and launch the desktop application:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+python -m pip install -r requirements.txt
+python main.py
+```
+
+The app requires a local webcam and a graphical desktop session. On first launch, create the application
+password. New student records are stored in the ignored `StudentDetails/students.csv`; the tracked
+`StudentDetails/StudentDetails.csv` is read as a legacy data source and is not modified. Both the legacy
+`SERIAL NO.,ID,NAME` format and the application's `id,name` format are supported. Generated models,
+credentials, attendance logs, and newly captured face images stay local and are excluded from Git.
+
+## Tests and CI
+
+Run the standard-library unit tests with:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+GitHub Actions compiles the Python sources and runs the unit tests on pushes and pull requests for Python
+3.11 and 3.12.
+
+## Biometric data
+
+Face images and attendance records are sensitive personal data. Keep generated records local, restrict access
+to the machine and its data directory, and obtain appropriate consent before collecting or using biometric
+data. Existing sample images and CSVs remain tracked repository assets; the ignore rules prevent new runtime
+captures and generated records from being added accidentally.
 
 
 # SCREENSHOTS
