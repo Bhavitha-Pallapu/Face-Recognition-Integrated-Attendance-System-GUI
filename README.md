@@ -1,6 +1,7 @@
  # Face Recognition Integrated Attendance System 
-  
-This desktop application provides a face-recognition workflow for recording classroom attendance.
+
+My project addresses a challenge faced by college faculty: frequently taking attendance every hour to maintain
+security protocols, which can be stressful.
 
 ● It uses Python's Tkinter for the interface, OpenCV for face detection and recognition, and CSV files for local
 student and attendance records.
