@@ -29,10 +29,11 @@ python main.py
 ```
 
 The app requires a local webcam and a graphical desktop session. On first launch, create the application
-password. New student records are stored in the ignored `StudentDetails/students.csv`; the tracked
-`StudentDetails/StudentDetails.csv` is read as a legacy data source and is not modified. Both the legacy
-`SERIAL NO.,ID,NAME` format and the application's `id,name` format are supported. Generated models,
-credentials, attendance logs, and newly captured face images stay local and are excluded from Git.
+password and register students; student records are stored in the ignored `StudentDetails/students.csv`.
+Existing local `StudentDetails/StudentDetails.csv` files are supported as a legacy data source but are not
+included in the repository. Both the legacy `SERIAL NO.,ID,NAME` format and the application's `id,name`
+format are supported. Models, credentials, attendance logs, student records, and captured face images stay
+local and are excluded from Git.
 
 ## Tests and CI
 
@@ -47,10 +48,10 @@ GitHub Actions compiles the Python sources and runs the unit tests on pushes and
 
 ## Biometric data
 
-Face images and attendance records are sensitive personal data. Keep generated records local, restrict access
-to the machine and its data directory, and obtain appropriate consent before collecting or using biometric
-data. Existing sample images and CSVs remain tracked repository assets; the ignore rules prevent new runtime
-captures and generated records from being added accidentally.
+Face images and attendance records are sensitive personal data. No biometric images, attendance records,
+student records, or credentials are included in the repository. Keep collected data local, restrict access to
+the machine and its data directory, and obtain appropriate consent before collecting or using biometric data.
+The ignore rules help prevent local runtime data from being added accidentally.
 
 
 # SCREENSHOTS
